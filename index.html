@@ -845,21 +845,27 @@
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
-        import { getDatabase, ref, update, onValue, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-database.js";
+     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
 
-        const firebaseConfig = {
-            apiKey: "AIzaSyB5u2TwGLx6d7xJsgyFVG8KVNJOqpq69uY",
-            authDomain: "trinhd-9ddf5.firebaseapp.com",
-            databaseURL: "https://trinhd-9ddf5-default-rtdb.asia-southeast1.firebasedatabase.app",
-            projectId: "trinhd-9ddf5",
-            storageBucket: "trinhd-9ddf5.firebasestorage.app",
-            messagingSenderId: "83255259757",
-            appId: "1:83255259757:web:aa18ffeba20d2950428564",
-            measurementId: "G-YBHWJ92BDF"
-        };
-        const app = initializeApp(firebaseConfig);
-        const database = getDatabase(app);
+  // Your web app's Firebase configuration
+  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+  const firebaseConfig = {
+    apiKey: "AIzaSyASkDP0RyXwFj_6KuNGnKXR3WoKi9oqr88",
+    authDomain: "hoadon2026-baa01.firebaseapp.com",
+    databaseURL: "https://hoadon2026-baa01-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "hoadon2026-baa01",
+    storageBucket: "hoadon2026-baa01.firebasestorage.app",
+    messagingSenderId: "477192171386",
+    appId: "1:477192171386:web:45225da843376326f070c3",
+    measurementId: "G-QWN6LYHNRJ"
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const analytics = getAnalytics(app);
 
         /* ================= CẤU TRÚC DỮ LIỆU TRÊN CLOUD =================
            kho_hang/products/p_<id>   : từng sản phẩm (object theo id)
