@@ -845,25 +845,33 @@
     </div>
 
     <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js";
-  // TODO: Add SDKs for Firebase products that you want to use
-  // https://firebase.google.com/docs/web/setup#available-libraries
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
+        import { getDatabase, ref, update, onValue, increment } from "https://www.gstatic.com/firebasejs/13.1.0/firebase-database.js";
 
-  // Your web app's Firebase configuration
-  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-  const firebaseConfig = {
-    apiKey: "AIzaSyASkDP0RyXwFj_6KuNGnKXR3WoKi9oqr88",
-    authDomain: "hoadon2026-baa01.firebaseapp.com",
-    databaseURL: "https://hoadon2026-baa01-default-rtdb.asia-southeast1.firebasedatabase.app",
-    projectId: "hoadon2026-baa01",
-    storageBucket: "hoadon2026-baa01.firebasestorage.app",
-    messagingSenderId: "477192171386",
-    appId: "1:477192171386:web:45225da843376326f070c3",
-    measurementId: "G-QWN6LYHNRJ"
-  };
+        const firebaseConfig = {
+            apiKey: "AIzaSyB5u2TwGLx6d7xJsgyFVG8KVNJOqpq69uY",
+            authDomain: "trinhd-9ddf5.firebaseapp.com",
+            databaseURL: "https://trinhd-9ddf5-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "trinhd-9ddf5",
+            storageBucket: "trinhd-9ddf5.firebasestorage.app",
+            messagingSenderId: "83255259757",
+            appId: "1:83255259757:web:aa18ffeba20d2950428564",
+            measurementId: "G-YBHWJ92BDF"
+        };
         const app = initializeApp(firebaseConfig);
-  const analytics = getAnalytics(app);
+        const database = getDatabase(app);
+
+        /* ================= CẤU TRÚC DỮ LIỆU TRÊN CLOUD =================
+           kho_hang/products/p_<id>   : từng sản phẩm (object theo id)
+           kho_hang/history/h_<id>    : từng phiếu giao dịch (object theo id)
+           kho_hang/categories        : chuỗi JSON của mảng danh mục
+           Dữ liệu cũ (dạng mảng) sẽ được tự động chuyển sang cấu trúc mới.
+           Mỗi lần lưu chỉ ghi phần thay đổi; tồn kho dùng increment()
+           nên nhiều máy bán cùng lúc không ghi đè nhau. */
+        const KEY_BASE = 'app_base_v2';
+        const KEY_DIRTY = 'app_dirty_v2';
+        const P_PREFIX = 'p_', H_PREFIX = 'h_';
+        const DEFAULT_CATEGORIES = ['Điện thoại', 'Laptop', 'Phụ kiện', 'Gia dụng'];
 
         window.cloudConnected = false;
         function setCloudStatus(state, msg) {
@@ -878,34 +886,195 @@
             setCloudStatus('error', 'Lỗi Firebase: ' + (err && err.message ? err.message : err));
             if (typeof window.showToast === 'function') window.showToast('Lỗi đồng bộ Firebase!', 'error');
         }
+
+        /* ---------- Tiện ích ---------- */
+        const clone = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+        function stable(v) {
+            if (v === null || typeof v !== 'object') return JSON.stringify(v === undefined ? null : v);
+            if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+            return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort()
+                .map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+        }
+        const safeKey = (prefix, id) => prefix + String(id).replace(/[.$#\[\]\/]/g, '_');
+        const toList = (raw) => raw ? (Array.isArray(raw) ? raw : Object.values(raw)).filter(Boolean) : [];
+        function toMap(list, prefix) {
+            const m = {};
+            list.forEach(it => { if (it && it.id !== undefined && it.id !== null) m[safeKey(prefix, it.id)] = clone(it); });
+            return m;
+        }
+        const isLegacy = (raw, prefix) => !!raw && (Array.isArray(raw) || Object.keys(raw).some(k => !k.startsWith(prefix)));
+        const byIdNatural = (a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+        const byTimeDesc = (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0);
+        function parseCategories(raw) {
+            if (raw === null || raw === undefined) return DEFAULT_CATEGORIES.slice();
+            if (typeof raw === 'string') {
+                try { const a = JSON.parse(raw); if (Array.isArray(a)) return a.filter(c => typeof c === 'string' && c); } catch (e) { /* bỏ qua */ }
+                return DEFAULT_CATEGORIES.slice();
+            }
+            return toList(raw);
+        }
+        const getFlag = () => { try { return localStorage.getItem(KEY_DIRTY) === '1'; } catch (e) { return false; } };
+        const setFlag = (on) => { try { if (on) localStorage.setItem(KEY_DIRTY, '1'); else localStorage.removeItem(KEY_DIRTY); } catch (e) { /* bỏ qua */ } };
+
+        /* ---------- Trạng thái đồng bộ ---------- */
+        const cloud = { products: [], history: [], categories: DEFAULT_CATEGORIES.slice(), got: { products: false, history: false, categories: false } };
+        let base = null; // bản đã đồng bộ gần nhất với cloud (để tính phần thay đổi)
+        try { base = JSON.parse(localStorage.getItem(KEY_BASE)); } catch (e) { base = null; }
+        let baseTimer = null;
+        function persistBase() {
+            clearTimeout(baseTimer);
+            baseTimer = setTimeout(() => { try { localStorage.setItem(KEY_BASE, JSON.stringify(base)); } catch (e) { console.error('localStorage:', e); } }, 500);
+        }
+        const ensureBase = () => { if (!base) base = { products: {}, history: {}, categories: null }; };
+        let flushPromise = null;
+        let localVersion = 0;
+        const holdLocal = () => flushPromise !== null || getFlag(); // đang có thay đổi cục bộ chưa lên cloud
+
+        /* ---------- Áp dữ liệu cloud vào giao diện ---------- */
+        function applyCategories() {
+            window.categories = cloud.categories.slice();
+            ensureBase(); base.categories = JSON.stringify(window.categories); persistBase();
+            if (typeof window.updateCategoryDropdowns === 'function') window.updateCategoryDropdowns();
+            const tab = document.getElementById('tab-categories');
+            if (tab && !tab.classList.contains('hidden') && typeof window.renderCategories === 'function') window.renderCategories();
+        }
+        function applyProducts() {
+            window.products = cloud.products.slice();
+            ensureBase(); base.products = toMap(window.products, P_PREFIX); persistBase();
+            if (typeof window.updateChartDropdowns === 'function') window.updateChartDropdowns();
+            if (typeof window.updateDashboard === 'function') window.updateDashboard();
+            if (typeof window.renderProducts === 'function') window.renderProducts();
+            if (typeof window.renderPosProducts === 'function') window.renderPosProducts();
+        }
+        function applyHistory() {
+            window.historyData = cloud.history.slice();
+            ensureBase(); base.history = toMap(window.historyData, H_PREFIX); persistBase();
+            if (typeof window.updateDashboard === 'function') window.updateDashboard();
+            const imp = document.getElementById('tab-import-history');
+            const exp = document.getElementById('tab-export-history');
+            if (imp && !imp.classList.contains('hidden') && typeof window.renderImportHistory === 'function') window.renderImportHistory();
+            if (exp && !exp.classList.contains('hidden') && typeof window.renderExportHistory === 'function') window.renderExportHistory();
+        }
+        function applyAll() {
+            if (cloud.got.categories) applyCategories();
+            if (cloud.got.products) applyProducts();
+            if (cloud.got.history) applyHistory();
+        }
+
+        /* ---------- Chuyển dữ liệu cũ (mảng) sang cấu trúc theo id ---------- */
+        const migrating = {};
+        function migrate(kind, prefix, list) {
+            if (migrating[kind]) return;
+            migrating[kind] = true;
+            update(ref(database, 'kho_hang'), { [kind]: toMap(list, prefix) })
+                .catch(onSyncError)
+                .finally(() => { migrating[kind] = false; });
+        }
+
+        /* ---------- Ghi chỉ phần thay đổi ---------- */
+        function buildOps(snap) {
+            const ops = {};
+            const PP = 'kho_hang/products/', HP = 'kho_hang/history/';
+            const b = base || { products: {}, history: {}, categories: null };
+
+            Object.keys(snap.products).forEach(key => {
+                const cur = snap.products[key], old = b.products[key];
+                if (!old) { ops[PP + key] = cur; return; }
+                const fields = new Set([...Object.keys(cur), ...Object.keys(old)]);
+                fields.forEach(f => {
+                    if (f === 'stock') {
+                        if (typeof cur.stock === 'number' && typeof old.stock === 'number') {
+                            const d = cur.stock - old.stock;
+                            if (d !== 0) ops[PP + key + '/stock'] = increment(d); // cộng/trừ tương đối, an toàn khi nhiều máy
+                            return;
+                        }
+                    }
+                    if (stable(cur[f]) !== stable(old[f])) ops[PP + key + '/' + f] = (f in cur) ? cur[f] : null;
+                });
+            });
+            Object.keys(b.products).forEach(key => { if (!(key in snap.products)) ops[PP + key] = null; });
+
+            Object.keys(snap.history).forEach(key => {
+                const old = b.history[key];
+                if (!old || stable(old) !== stable(snap.history[key])) ops[HP + key] = snap.history[key];
+            });
+            Object.keys(b.history).forEach(key => { if (!(key in snap.history)) ops[HP + key] = null; });
+
+            if (snap.categories !== b.categories) ops['kho_hang/categories'] = snap.categories;
+            return ops;
+        }
+
+        async function doFlush() {
+            let ok = true;
+            try {
+                let started;
+                do {
+                    started = localVersion;
+                    const snap = {
+                        products: toMap(window.products || [], P_PREFIX),
+                        history: toMap(window.historyData || [], H_PREFIX),
+                        categories: JSON.stringify(window.categories || [])
+                    };
+                    if (!base && cloud.got.products && cloud.got.history) {
+                        base = { products: toMap(cloud.products, P_PREFIX), history: toMap(cloud.history, H_PREFIX), categories: JSON.stringify(cloud.categories) };
+                    }
+                    const replaceAll = !!window.__replaceAll;
+                    window.__replaceAll = false;
+                    const ops = replaceAll
+                        ? { 'kho_hang/products': snap.products, 'kho_hang/history': snap.history, 'kho_hang/categories': snap.categories }
+                        : buildOps(snap);
+                    if (Object.keys(ops).length) await update(ref(database), ops);
+                    base = snap; persistBase();
+                } while (started !== localVersion);
+                setFlag(false);
+            } catch (err) {
+                ok = false;
+                onSyncError(err); // giữ cờ "chưa đồng bộ", sẽ thử lại ở lần lưu / kết nối tiếp theo
+            }
+            if (ok) applyAll();
+            return ok;
+        }
+        function flush() {
+            if (!flushPromise) flushPromise = doFlush().finally(() => { flushPromise = null; });
+            return flushPromise;
+        }
+        function tryFlush() {
+            if (getFlag() && !flushPromise && window.cloudConnected && cloud.got.products && cloud.got.history && cloud.got.categories) flush();
+        }
+
+        /* ---------- Lắng nghe realtime ---------- */
         onValue(ref(database, '.info/connected'), (snap) => {
             window.cloudConnected = snap.val() === true;
-            if (window.cloudConnected) setCloudStatus('ok', 'Đã kết nối Firebase');
+            if (window.cloudConnected) { setCloudStatus('ok', 'Đã kết nối Firebase'); tryFlush(); }
             else setCloudStatus('offline', 'Mất kết nối Firebase');
         }, onSyncError);
 
         function setupRealtimeSync() {
             const listen = (path, cb) => onValue(ref(database, path), cb, onSyncError);
+
             listen('kho_hang/categories', (snap) => {
-                const data = snap.val();
-                window.categories = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : ['Điện thoại', 'Laptop', 'Phụ kiện', 'Gia dụng'];
-                if (typeof window.updateCategoryDropdowns === 'function') window.updateCategoryDropdowns();
-                if (!document.getElementById('tab-categories').classList.contains('hidden')) window.renderCategories();
+                cloud.categories = parseCategories(snap.val());
+                cloud.got.categories = true;
+                if (!holdLocal()) applyCategories();
+                tryFlush();
             });
             listen('kho_hang/products', (snap) => {
-                const data = snap.val();
-                window.products = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : [];
-                if (typeof window.updateChartDropdowns === 'function') window.updateChartDropdowns();
-                if (typeof window.updateDashboard === 'function') window.updateDashboard();
-                if (typeof window.renderProducts === 'function') window.renderProducts();
-                if (typeof window.renderPosProducts === 'function') window.renderPosProducts();
+                const raw = snap.val();
+                cloud.products = toList(raw).filter(p => p.id !== undefined && p.id !== null).sort(byIdNatural);
+                cloud.got.products = true;
+                if (isLegacy(raw, P_PREFIX)) migrate('products', P_PREFIX, cloud.products);
+                if (!holdLocal()) applyProducts();
+                tryFlush();
             });
             listen('kho_hang/history', (snap) => {
-                const data = snap.val();
-                window.historyData = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : [];
-                if (typeof window.updateDashboard === 'function') window.updateDashboard();
-                if (!document.getElementById('tab-import-history').classList.contains('hidden')) window.renderImportHistory();
-                if (!document.getElementById('tab-export-history').classList.contains('hidden')) window.renderExportHistory();
+                const raw = snap.val();
+                const list = toList(raw);
+                list.forEach((h, i) => { if (h.id === undefined || h.id === null || h.id === '') h.id = 'LS' + (Number(h.timestamp) || 0) + '-' + i; });
+                cloud.history = list.sort(byTimeDesc);
+                cloud.got.history = true;
+                if (isLegacy(raw, H_PREFIX)) migrate('history', H_PREFIX, cloud.history);
+                if (!holdLocal()) applyHistory();
+                tryFlush();
             });
         }
 
@@ -916,21 +1085,12 @@
                 localStorage.setItem('app_history', JSON.stringify(window.historyData));
             } catch (e) { console.error('localStorage:', e); }
 
+            localVersion++;
+            setFlag(true);
             if (!window.cloudConnected && typeof window.showToast === 'function') {
-                window.showToast('Đang offline: thay đổi chỉ lưu tạm trên máy này.', 'error');
+                window.showToast('Đang offline: thay đổi được lưu trên máy và sẽ tự đồng bộ khi có mạng.', 'error');
             }
-            try {
-                const clean = (v) => JSON.parse(JSON.stringify(v || []));
-                await update(ref(database, 'kho_hang'), {
-                    products: clean(window.products),
-                    categories: clean(window.categories),
-                    history: clean(window.historyData)
-                });
-                return true;
-            } catch (err) {
-                onSyncError(err);
-                return false;
-            }
+            return flush();
         };
         setupRealtimeSync();
     </script>
@@ -2691,6 +2851,7 @@
                 let d; try { d = JSON.parse(r.result); if (![d.products, d.categories, d.history].every(Array.isArray)) throw 0; } catch (e) { showToast('File sao lưu không hợp lệ!', 'error'); return; }
                 showConfirmModal(`Khôi phục ${d.products.length} sản phẩm và ${d.history.length} giao dịch? Dữ liệu hiện tại sẽ bị thay thế.`, () => {
                     window.products = d.products; window.categories = d.categories; window.historyData = d.history;
+                    window.__replaceAll = true; // khôi phục: thay thế toàn bộ dữ liệu trên cloud
                     saveData(); updateCategoryDropdowns(); renderProducts(); closeBackupModal(); showToast('Đã khôi phục dữ liệu!');
                 }, 'Khôi phục');
             };
