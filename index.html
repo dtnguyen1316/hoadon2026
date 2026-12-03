@@ -868,74 +868,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const analytics = getAnalytics(app);
 
-        window.cloudConnected = false;
-        function setCloudStatus(state, msg) {
-            const dot = document.getElementById('cloud-status-dot');
-            const txt = document.getElementById('cloud-status-text');
-            const color = state === 'ok' ? 'bg-emerald-500' : (state === 'wait' ? 'bg-amber-500' : 'bg-rose-500');
-            if (dot) { dot.className = "inline-block w-2 h-2 rounded-full " + color; dot.title = msg; }
-            if (txt) txt.innerText = state === 'ok' ? 'Đã đồng bộ' : (state === 'wait' ? 'Đang kết nối...' : (state === 'offline' ? 'Mất kết nối' : 'Lỗi đồng bộ'));
-        }
-        function onSyncError(err) {
-            console.error(err);
-            setCloudStatus('error', 'Lỗi Firebase: ' + (err && err.message ? err.message : err));
-            if (typeof window.showToast === 'function') window.showToast('Lỗi đồng bộ Firebase!', 'error');
-        }
-        onValue(ref(database, '.info/connected'), (snap) => {
-            window.cloudConnected = snap.val() === true;
-            if (window.cloudConnected) setCloudStatus('ok', 'Đã kết nối Firebase');
-            else setCloudStatus('offline', 'Mất kết nối Firebase');
-        }, onSyncError);
-
-        function setupRealtimeSync() {
-            const listen = (path, cb) => onValue(ref(database, path), cb, onSyncError);
-            listen('kho_hang/categories', (snap) => {
-                const data = snap.val();
-                window.categories = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : ['Điện thoại', 'Laptop', 'Phụ kiện', 'Gia dụng'];
-                if (typeof window.updateCategoryDropdowns === 'function') window.updateCategoryDropdowns();
-                if (!document.getElementById('tab-categories').classList.contains('hidden')) window.renderCategories();
-            });
-            listen('kho_hang/products', (snap) => {
-                const data = snap.val();
-                window.products = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : [];
-                if (typeof window.updateChartDropdowns === 'function') window.updateChartDropdowns();
-                if (typeof window.updateDashboard === 'function') window.updateDashboard();
-                if (typeof window.renderProducts === 'function') window.renderProducts();
-                if (typeof window.renderPosProducts === 'function') window.renderPosProducts();
-            });
-            listen('kho_hang/history', (snap) => {
-                const data = snap.val();
-                window.historyData = data ? (Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean)) : [];
-                if (typeof window.updateDashboard === 'function') window.updateDashboard();
-                if (!document.getElementById('tab-import-history').classList.contains('hidden')) window.renderImportHistory();
-                if (!document.getElementById('tab-export-history').classList.contains('hidden')) window.renderExportHistory();
-            });
-        }
-
-        window.saveDataToCloud = async function() {
-            try {
-                localStorage.setItem('app_products', JSON.stringify(window.products));
-                localStorage.setItem('app_categories', JSON.stringify(window.categories));
-                localStorage.setItem('app_history', JSON.stringify(window.historyData));
-            } catch (e) { console.error('localStorage:', e); }
-
-            if (!window.cloudConnected && typeof window.showToast === 'function') {
-                window.showToast('Đang offline: thay đổi chỉ lưu tạm trên máy này.', 'error');
-            }
-            try {
-                const clean = (v) => JSON.parse(JSON.stringify(v || []));
-                await update(ref(database, 'kho_hang'), {
-                    products: clean(window.products),
-                    categories: clean(window.categories),
-                    history: clean(window.historyData)
-                });
-                return true;
-            } catch (err) {
-                onSyncError(err);
-                return false;
-            }
-        };
-        setupRealtimeSync();
+        
+     //   setupRealtimeSync();
     </script>
 
     <script>
