@@ -1085,15 +1085,16 @@ table{font-size:14px}th{font-size:12px}
   const sync = () => R.classList.toggle('dk', P ? P.classList.contains('dark') : matchMedia('(prefers-color-scheme:dark)').matches);
   sync(); if(P) new MutationObserver(sync).observe(P,{attributes:true,attributeFilter:['class']}); })();
 /* ====== Firebase DÙNG CHUNG với Quản lý kho (dự án trinhd-9ddf5), dữ liệu lương nằm ở kho_hang/luong ====== */
-const firebaseConfig = {
-  apiKey: "AIzaSyB5u2TwGLx6d7xJsgyFVG8KVNJOqpq69uY",
-  authDomain: "trinhd-9ddf5.firebaseapp.com",
-  databaseURL: "https://trinhd-9ddf5-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "trinhd-9ddf5",
-  storageBucket: "trinhd-9ddf5.firebasestorage.app",
-  messagingSenderId: "83255259757",
-  appId: "1:83255259757:web:aa18ffeba20d2950428564"
-};
+  const firebaseConfig = {
+            apiKey: "AIzaSyASkDP0RyXwFj_6KuNGnKXR3WoKi9oqr88",
+            authDomain: "hoadon2026-baa01.firebaseapp.com",
+            databaseURL: "https://hoadon2026-baa01-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "hoadon2026-baa01",
+            storageBucket: "hoadon2026-baa01.firebasestorage.app",
+            messagingSenderId: "477192171386",
+            appId: "1:477192171386:web:45225da843376326f070c3",
+            measurementId: "G-QWN6LYHNRJ"
+        };
 /* Firebase CŨ của file lương: chỉ đọc để tự chuyển dữ liệu sang Firebase dùng chung */
 const OLD_CFG = {
   apiKey: "AIzaSyDVWmmmrr4yqzC7_xFZ7bROIZijZGNIwRQ",
