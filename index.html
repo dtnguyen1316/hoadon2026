@@ -11,6 +11,8 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
     <!-- Tailwind CSS -->
+    <script>/* Dữ liệu chỉ lấy từ Firebase: xóa mọi bản lưu dữ liệu trên máy mỗi lần mở */
+try{['app_products','app_categories','app_history','app_customers','app_customer_groups','app_tax_cfg','kho_hang/luong'].forEach(function(k){localStorage.removeItem(k)})}catch(e){}</script>
     <script>try{if(localStorage.getItem('app_theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
     <script src="https://cdn.tailwindcss.com/3.4.17"></script>
     <script>/* Lưu ý: bảng màu 'blue' được trỏ sang xanh ngọc (emerald) để các class bg-blue-* trong file hiển thị theo màu thương hiệu. */
@@ -1108,7 +1110,7 @@ table{font-size:14px}th{font-size:12px}
 (function(){ const R = document.documentElement; let P = null; try{ P = window.parent.document.documentElement; }catch(e){}
   const sync = () => R.classList.toggle('dk', P ? P.classList.contains('dark') : matchMedia('(prefers-color-scheme:dark)').matches);
   sync(); if(P) new MutationObserver(sync).observe(P,{attributes:true,attributeFilter:['class']}); })();
-/* ====== Firebase DÙNG CHUNG với Quản lý kho (dự án trinhd-9ddf5), dữ liệu lương nằm ở kho_hang/luong ====== */
+/* ====== Firebase hoadon2026-baa01, dữ liệu lương nằm ở kho_hang/luong ====== */
  const firebaseConfig = {
             apiKey: "AIzaSyASkDP0RyXwFj_6KuNGnKXR3WoKi9oqr88",
             authDomain: "hoadon2026-baa01.firebaseapp.com",
@@ -1196,15 +1198,7 @@ function allGroups(){
   const cg = (data.meta && data.meta.groups) || {};
   return BASE_GROUPS.concat(Object.entries(cg).filter(([,g]) => g && g.name).sort((a,b) => (a[1].createdAt||0)-(b[1].createdAt||0)).map(([id,g]) => ({id, name:g.name, icon:g.icon||'📁', custom:true})));
 }
-/* Danh sách nhân viên ban đầu (lấy từ file Excel 2026.xlsx, ô B3:AD3) */
-const SEED = [
- ['Tâm Nhã','cut'],['Chị Tuyến','cut'],['Anh Mỹ','cut'],['Chị Diệp','cut'],['Chị Tuyết','cut'],['Chị Doanh','cut'],
- ['Chú Hải','xe'],['Chú Thăng','xe'],['Xe Ngoài','xe'],
- ['Chị Gấm','may'],['Chị Hạnh Trinh','may'],['Chị Hạnh TMC','may'],['Chị Thương','may'],['Chị Trang TH','may'],['Chị Loan p8','may'],
- ['Chị Thủy','may'],['Chị My','may'],['Chị Mai','may'],['Cô Liên','may'],['Chị Ngân HG','may'],['Chị Nhi','may'],
- ['Chị Ngân Chợ Gạo','may'],['Anh Minh','may'],['Chị Ngân Chợ Gạo 2','may'],['Chị Linh TMC','may'],['Chị Hằng','may'],
- ['Chị Liễu','may'],['Chị Thúy p8','may'],['Chị Tiên','may']
-];
+const SEED = [];
 let seedDone = false, year = new Date().getFullYear(), empEdit = null;
 const grpOf = e => allGroups().some(g=>g.id===e.group) ? e.group : 'may';
 function seedWorkers(force){
@@ -1219,7 +1213,7 @@ function seedWorkers(force){
   });
   store.setMany(upd);
 }
-const SALES_2025 = {'Cô Thảo':924215000,'Chú Lợi':4858153000,'Mẹ Oanh':2184867000,'Hằng':745100000,'Trung Tuyền':607175000,'Chị Phụng':548220000,'Bác Mộng':399650000,'Chú Nhũi':1071569000,'Diễm Ngọc':13111533000,'Gò công':22180000,'Hạnh Hà':43390000,'Út CL':348120000,'HDLX':300010000,'A Nhã':166532000,'Bà huệ':561473000,'Cẩm Hồng SG':384379000,'Minh Quyên':146170000,'Bán Lẻ':554000000,'Cô Thu':68530000,'Bibo':0};
+const SALES_2025 = {};
 const NOTE25 = 'Tổng hợp năm 2025';
 function seedSales(force){
   const do26 = force || !data.meta.salesSeeded, do25 = force || !data.meta.sales2025Seeded;
@@ -1253,7 +1247,7 @@ function seedEmp(force){
   store.setMany(upd);
 }
 function reseedEmp(){ if(confirm('Thêm các nhân viên từ Tiền Công Thợ còn thiếu vào Toa CK?')) seedEmp(true); }
-function seedAll(){ seedWorkers(); }
+function seedAll(){}
 let onlyData = true; const pinned = new Set();
 function setOD(v){ onlyData = v; render(); }
 function reseedWorkers(){ if(confirm('Thêm lại các nhân viên ban đầu còn thiếu vào danh sách?')) seedWorkers(true); }
@@ -1261,13 +1255,7 @@ CFG.sales = {title:'Bán Hàng',tab:'bh',icon:'🛒',ph:'Tên người mua mới
 ['employees','orders','guests','sales'].forEach(k => delete CFG[k]); /* trang này chỉ dùng Tiền Công Thợ */
 const NOPAID = c => c==='workers' || c==='sales';
 const fmtN = n => new Intl.NumberFormat('vi-VN').format(n||0);
-const SALES_SEED = [
- ['Cô Thảo',918991000,25000],['Chú Lợi',4236628000,95000],['Mẹ Oanh',2007304000,30000],['Hằng',574496728,1700],
- ['Trung Tuyền',663320000,14000],['Chị Phụng',786610000,18500],['Bác Mộng',227720000,4600],['Chú Nhũi',855504000,2600],
- ['Diễm Ngọc',9913504044,301000],['Gò công',197100000,3000],['Hạnh Hà',1005360000,48000],['Út CL',267840000,5000],
- ['HDLX',228760000,8600],['A Nhã',75000000,2000],['Bà huệ',405780000,10500],['Cẩm Hồng SG',120621000,3050],
- ['Minh Quyên',127610000,770],['Bán Lẻ',3810275000,30000],['Cô Thu',96960000,1200],['Bibo',326260000,38000]
-];
+const SALES_SEED = [];
 const TABS = [];
 
 function shell(c){
@@ -1280,7 +1268,6 @@ function shell(c){
     <button onclick="addEmp('${c}')"><i class="fa-solid fa-plus"></i> ${isW?'Thêm thợ':k.add}</button>
     ${isW?`<details class="dd"><summary><i class="fa-solid fa-ellipsis"></i> Công cụ</summary><div class="menu">
       <button onclick="this.closest('details').open=false;addGroup()"><i class="fa-solid fa-folder-plus"></i> Thêm nhóm mới</button>
-      <button onclick="this.closest('details').open=false;reseedWorkers()"><i class="fa-solid fa-rotate"></i> Nạp lại danh sách thợ ban đầu</button>
       <button onclick="this.closest('details').open=false;exportCsv('workers')"><i class="fa-solid fa-file-csv"></i> Xuất CSV lương</button>
     </div></details>`:''}
     ${c==='employees'?`<button class="ghost" onclick="reseedEmp()" title="Thêm nhân viên từ Tiền Công Thợ còn thiếu">↻ Lấy danh sách từ Tiền Công Thợ</button>`:''}
@@ -1391,7 +1378,7 @@ function shiftP(d){
   else { const t = new Date(sday+'T12:00:00'); t.setDate(t.getDate()+d); sday = toInputDate(t.getTime()); year = t.getFullYear(); smonth = t.getMonth()+1; }
   render();
 }
-const TAX_NAMES = ['diem ngoc','hang'], TAX_RATE = 0.956;
+const TAX_NAMES = [], TAX_RATE = 0.956;
 const searchQ = {}, visible = {};
 const fold = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/đ/g,'d').trim();
 function setQ(c,v){ searchQ[c] = v; render(); }
@@ -1979,7 +1966,7 @@ table{font-size:14px}th{font-size:12px}
   const sync = () => R.classList.toggle('dk', P ? P.classList.contains('dark') : matchMedia('(prefers-color-scheme:dark)').matches);
   sync(); if(P) new MutationObserver(sync).observe(P,{attributes:true,attributeFilter:['class']}); })();
 
-/* ====== Firebase CHÍNH (dùng chung với Quản lý kho, dự án trinhd-9ddf5). Dữ liệu Toa CK nằm ở kho_hang/luong/employees + history ====== */
+/* ====== Firebase hoadon2026-baa01. Dữ liệu Toa CK nằm ở kho_hang/luong/employees + history ====== */
  const firebaseConfig = {
             apiKey: "AIzaSyASkDP0RyXwFj_6KuNGnKXR3WoKi9oqr88",
             authDomain: "hoadon2026-baa01.firebaseapp.com",
@@ -1990,14 +1977,12 @@ table{font-size:14px}th{font-size:12px}
             appId: "1:477192171386:web:45225da843376326f070c3",
             measurementId: "G-QWN6LYHNRJ"
         };
-/* Firebase CŨ (file 2.html – "Quản Lý Tiền Lương"): nguồn để chuyển dữ liệu Toa CK sang Firebase chính */
-const OLD_DB = 'https://quanlytienluong-7d2f4-default-rtdb.asia-southeast1.firebasedatabase.app/luong';
 const ROOT = 'kho_hang/luong', C = 'employees';
 /* ==================================================== */
 
 let data = {employees:{}, history:{}, workers:{}, meta:{}};
 const loaded = {employees:false, history:false, meta:false};
-let root = null, year = new Date().getFullYear(), editing = null, onlyData = true, searchQ = '', visible = [], autoTried = false, migrating = false;
+let root = null, year = new Date().getFullYear(), editing = null, onlyData = true, searchQ = '', visible = [];
 const pinned = new Set(), openCards = new Set(), payPages = new Map(), pages = new Map(), opened = new Set();
 const PAGE = 5;
 
@@ -2049,7 +2034,6 @@ document.getElementById('sub-list').innerHTML = `
     <input id="new-emp" placeholder="Tên nhân viên mới" onkeydown="if(event.key==='Enter')addEmp()">
     <button onclick="addEmp()"><i class="fa-solid fa-plus"></i> Thêm nhân viên</button>
     <details class="dd"><summary><i class="fa-solid fa-ellipsis"></i> Công cụ</summary><div class="menu">
-      <button onclick="this.closest('details').open=false;importLegacy(true)"><i class="fa-solid fa-cloud-arrow-down"></i> Chuyển dữ liệu cũ từ Firebase cũ (2.html)</button>
       <button onclick="this.closest('details').open=false;document.getElementById('rf').click()"><i class="fa-solid fa-file-import"></i> Nhập từ file sao lưu .json (2.html)</button>
       <button onclick="this.closest('details').open=false;seedFromWorkers()"><i class="fa-solid fa-rotate"></i> Lấy danh sách từ Tiền Công Thợ</button>
       <button onclick="this.closest('details').open=false;exportCsv()"><i class="fa-solid fa-file-csv"></i> Xuất CSV Toa CK</button>
@@ -2275,9 +2259,7 @@ function seedFromWorkers(){
   if(confirm(`Thêm ${n} nhân viên từ Tiền Công Thợ còn thiếu vào Toa CK?`)){ store.setMany(upd); toast(`Đã thêm ${n} nhân viên`); }
 }
 
-/* ====== CHUYỂN DỮ LIỆU CŨ (Firebase cũ của 2.html → Firebase chính) ======
-   Chỉ THÊM phần còn thiếu, không ghi đè dữ liệu đang có. Khóa (id) của khoản/lịch sử giữ nguyên nên chạy lại không bị nhân đôi.
-   Nhân viên trùng tên với nhân viên đã có sẽ được gộp các khoản vào nhân viên đó. */
+/* ====== NHẬP TỪ FILE SAO LƯU .json: chỉ THÊM phần còn thiếu, không ghi đè ====== */
 function planLegacy(src){
   const oe = (src && src.employees) || {}, oh = (src && src.history) || {};
   const byName = {}; Object.entries(data[C]).forEach(([id,e]) => { if(e && e.name) byName[fold(e.name)] = id; });
@@ -2307,20 +2289,6 @@ async function applyLegacy(src, how){
   return {nEmp, nPay, nHist};
 }
 function setBanner(html){ const b = document.getElementById('setup'); b.innerHTML = html || ''; b.style.display = html ? 'block' : 'none'; }
-async function importLegacy(manual){
-  if(migrating || !root) return;
-  if(manual && data.meta.toaCkImport && !confirm('Dữ liệu cũ đã được chuyển trước đó.\nChuyển lại sẽ chỉ THÊM phần còn thiếu, nhưng các khoản bạn đã bấm "Đã thanh toán" hoặc xóa sau khi chuyển có thể xuất hiện lại.\nTiếp tục?')) return;
-  migrating = true; setBanner('<i class="fa-solid fa-spinner fa-spin"></i> Đang chuyển dữ liệu Toa CK từ Firebase cũ sang Firebase chính…');
-  try{
-    const get = async p => { const r = await fetch(`${OLD_DB}/${p}.json`); if(!r.ok) throw new Error(r.status===401||r.status===403 ? 'Firebase cũ không cho đọc công khai (HTTP '+r.status+')' : 'HTTP '+r.status); return (await r.json()) || {}; };
-    const [employees, history] = await Promise.all([get('employees'), get('history')]);
-    const r = await applyLegacy({employees, history}, 'firebase-cu');
-    setBanner(''); toast(`Đã chuyển ${r.nEmp} nhân viên mới, ${r.nPay} khoản, ${r.nHist} dòng lịch sử`);
-  }catch(err){
-    setBanner(`Không chuyển được dữ liệu từ Firebase cũ: ${esc(err.message||err)}. <button class="ghost" onclick="importLegacy(true)">Thử lại</button> <button class="ghost" onclick="document.getElementById('rf').click()">Nhập từ file sao lưu .json</button>`);
-  }
-  migrating = false;
-}
 function restoreFile(inp){
   const f = inp.files[0]; if(!f) return; const r = new FileReader();
   r.onload = async () => {
@@ -2335,19 +2303,12 @@ function restoreFile(inp){
   };
   r.readAsText(f);
 }
-function afterLoad(){
-  if(!(loaded.employees && loaded.history && loaded.meta) || autoTried) return;
-  autoTried = true;
-  if(!data.meta.toaCkImport) importLegacy(false);   /* tự chuyển dữ liệu cũ 1 lần đầu tiên */
-}
-
 /* --- Khởi động --- */
 (function init(){
   if(!window.firebase){ setBanner('Không tải được Firebase – kiểm tra kết nối mạng rồi mở lại tab.'); render(); return; }
   firebase.initializeApp(firebaseConfig);
   root = firebase.database().ref(ROOT);
-  ['employees','history','workers'].forEach(k => root.child(k).on('value', s => { data[k] = s.val()||{}; loaded[k] = true; render(); afterLoad(); }, e => setBanner('Lỗi đọc Firebase: '+esc(e.message||e))));
-  root.child('meta/toaCkImport').on('value', s => { data.meta.toaCkImport = s.val(); loaded.meta = true; afterLoad(); });
+  ['employees','history','workers'].forEach(k => root.child(k).on('value', s => { data[k] = s.val()||{}; loaded[k] = true; render(); }, e => setBanner('Lỗi đọc Firebase: '+esc(e.message||e))));
   render();
 })();
 <\/script><script>
@@ -2675,7 +2636,6 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
                 <button type="button" onclick="closeLuongImport()" aria-label="Đóng" class="w-8 h-8 shrink-0 text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="flex flex-wrap gap-2">
-                <button type="button" id="luong-fetch-btn" onclick="luongFetch()" class="flex-1 min-w-[10rem] bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-2.5 rounded-lg flex items-center justify-center gap-2"><i class="fa-solid fa-cloud-arrow-down"></i> Lấy từ Firebase của file Lương</button>
                 <button type="button" onclick="document.getElementById('luong-file-input').click()" class="flex-1 min-w-[10rem] bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium px-3 py-2.5 rounded-lg flex items-center justify-center gap-2"><i class="fa-solid fa-file-arrow-up"></i> Chọn file sao lưu (.json)</button>
                 <input type="file" id="luong-file-input" accept=".json,application/json" class="hidden" onchange="luongFile(event)">
             </div>
@@ -2844,7 +2804,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
             if (window.cloudConnected) setCloudStatus('ok', 'Đã kết nối Firebase');
             else setCloudStatus('offline', 'Mất kết nối Firebase');
         }, onSyncError);
-        window.addEventListener('offline', () => setCloudStatus('offline', 'Thiết bị mất mạng; dữ liệu vẫn được giữ cục bộ và Firebase sẽ thử đồng bộ lại.'));
+        window.addEventListener('offline', () => setCloudStatus('offline', 'Thiết bị mất mạng; đừng đóng trang để Firebase thử đồng bộ lại.'));
         window.addEventListener('online', () => setCloudStatus(window.cloudConnected ? 'ok' : 'wait', 'Đã có mạng; đang kiểm tra kết nối Firebase.'));
 
         /* ===== ĐỒNG BỘ AN TOÀN (gộp thay đổi, không ghi đè cả mảng) =====
@@ -2937,7 +2897,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
             const listen = (name, path, cb) => { handlers[name] = cb; onValue(ref(database, path), cb, onSyncError); };
             listen('categories', 'kho_hang/categories', (snap) => {
                 const data = snap.val();
-                window.categories = data ? asArr(data) : ['Điện thoại', 'Laptop', 'Phụ kiện', 'Gia dụng'];
+                window.categories = asArr(data);
                 rebase('categories');
                 ui('categories', () => {
                     if (typeof window.updateCategoryDropdowns === 'function') window.updateCategoryDropdowns();
@@ -2971,7 +2931,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
                 if (d) {
                     window.taxConfig = { configured: !!d.configured, rate: Number(d.rate), ids: Array.isArray(d.ids) ? d.ids.filter(Boolean) : Object.values(d.ids || {}) };
                     base.tax = canon(window.taxConfig);
-                    try { localStorage.setItem('app_tax_cfg', JSON.stringify(window.taxConfig)); } catch (e) {} try { renderCart(); } catch (e) {}
+                    try { renderCart(); } catch (e) {}
                 }
                 if (typeof window.refreshCustomerViews === 'function') window.refreshCustomerViews();
             });
@@ -3050,17 +3010,8 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
         }
 
         window.saveDataToCloud = function() {
-            try {
-                localStorage.setItem('app_products', JSON.stringify(window.products));
-                localStorage.setItem('app_categories', JSON.stringify(window.categories));
-                localStorage.setItem('app_history', JSON.stringify(window.historyData));
-                localStorage.setItem('app_customers', JSON.stringify(window.customers || []));
-                localStorage.setItem('app_customer_groups', JSON.stringify(window.customerGroups || []));
-                localStorage.setItem('app_tax_cfg', JSON.stringify(window.taxConfig || null));
-            } catch (e) { console.error('localStorage:', e); }
-
             if (!window.cloudConnected && typeof window.showToast === 'function') {
-                window.showToast('Đang offline: thay đổi chỉ lưu tạm trên máy này.', 'error');
+                window.showToast('Đang mất kết nối: đừng đóng hoặc tải lại trang, thay đổi chưa được lưu.', 'error');
             }
             const job = buildPlan();           // tính phần thay đổi NGAY, trước khi có thay đổi tiếp theo
             if (!job) return Promise.resolve(true);
@@ -3117,11 +3068,11 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
                 return Array.isArray(v) ? v.filter(x => x !== null && x !== undefined) : fallback;
             } catch (e) { return fallback; }
         };
-        window.categories = lsRead('app_categories', []);
-        window.products = lsRead('app_products', []);
-        window.historyData = lsRead('app_history', []);
-        window.customers = lsRead('app_customers', []);
-        window.customerGroups = lsRead('app_customer_groups', []).map(String);
+        window.categories = [];
+        window.products = [];
+        window.historyData = [];
+        window.customers = [];
+        window.customerGroups = [];
 
         let cart = [];
         let importCart = [];
@@ -5587,9 +5538,9 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
     for (let y = now; y >= 2020; y--) ys.add(y);
     exportsOf().forEach(o => { const y = orderYear(o); if (y) ys.add(y); });
     $('cra-year').innerHTML = [...ys].sort((a, b) => b - a).map(y => `<option value="${y}">Năm ${y}</option>`).join('');
-    $('cra-year').value = '2024';
+    $('cra-year').value = String(now);
     $('cra-cust').innerHTML = '<option value=""></option>' + list().slice().sort(byName).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-    $('cra-input').value = (18095710000).toLocaleString('vi-VN');
+    $('cra-input').value = '';
     craUpdate();
     $('revenue-add-modal').classList.remove('hidden');
     setTimeout(() => $('cra-input').focus(), 50);
@@ -5928,13 +5879,12 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
   };
 
   window.__customerKeyOf = customerKeyOf;
-  try { window.taxConfig = JSON.parse(localStorage.getItem('app_tax_cfg') || 'null'); } catch (e) { window.taxConfig = null; }
+  window.taxConfig = null;
   const foldT = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().trim();
-  const autoTaxed = c => { const f = foldT(c.name).replace(/^(chi|anh|co|chu|ban)\s+/, ''); return f === 'diem ngoc' || f === 'hang'; };
   window.getTaxConfig = function () {
     const sv = window.taxConfig;
     const rate = sv && isFinite(Number(sv.rate)) ? Number(sv.rate) : 4.4;
-    const ids = sv && sv.configured ? (sv.ids || []) : list().filter(autoTaxed).map(c => c.id);
+    const ids = sv && sv.configured ? (sv.ids || []) : [];
     return { rate, ids, factor: 1 - rate / 100 };
   };
   window.refreshCustomerViews = function () {
@@ -5955,7 +5905,6 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
 /* ===== Nhập khách hàng & doanh thu từ file Quản lý lương (tab Bán Hàng) ===== */
 (function () {
   const $ = id => document.getElementById(id);
-  const SRC_URLS = ['https://trinhd-9ddf5-default-rtdb.asia-southeast1.firebasedatabase.app/kho_hang/luong/sales.json', 'https://quanlytienluong-7d2f4-default-rtdb.asia-southeast1.firebasedatabase.app/luong/sales.json'];
   let plan = null;
 
   const norm = n => String(n || '').trim().replace(/\s+/g, ' ');
@@ -6039,25 +5988,6 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-
   };
   window.closeLuongImport = function () { $('luong-import-modal').classList.add('hidden'); };
 
-  window.luongFetch = async function () {
-    const btn = $('luong-fetch-btn'); btn.disabled = true;
-    $('luong-preview').innerHTML = '<p class="text-xs text-slate-400">Đang tải dữ liệu...</p>';
-    try {
-      let sales = null, lastErr = null;
-      for (const url of SRC_URLS) { // Firebase dùng chung trước, Firebase cũ làm dự phòng
-        try {
-          const res = await fetch(url, { cache: 'no-store' });
-          if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'Firebase không cho đọc công khai (HTTP ' + res.status + ')' : 'HTTP ' + res.status);
-          const found = findSales(await res.json());
-          if (found && Object.keys(found).length) { sales = found; break; }
-        } catch (e) { lastErr = e; }
-      }
-      if (!sales) throw (lastErr || new Error('Không có dữ liệu trong tab Bán Hàng'));
-      showPlan(buildPlan(sales));
-    } catch (err) {
-      $('luong-preview').innerHTML = `<p class="text-rose-600 text-xs">Không tải được: ${esc(err.message || err)}.<br>Hãy dùng nút "Chọn file sao lưu": trong file Lương bấm "⬇ Sao lưu" rồi chọn file .json đó.</p>`;
-    } finally { btn.disabled = false; }
-  };
   window.luongFile = function (ev) {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
     const r = new FileReader();
