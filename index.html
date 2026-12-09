@@ -2425,16 +2425,24 @@ function restoreFile(inp){
                         <h3 id="cr-stock-value" class="text-lg md:text-xl font-bold text-indigo-600 mt-0.5 truncate">0 ₫</h3>
                         <p id="cr-stock-note" class="text-[10px] text-slate-400 mt-0.5 truncate"></p>
                     </div>
+                    <div class="col-span-2 lg:col-span-1 bg-white px-4 py-3 rounded-lg border border-slate-200 shadow-sm min-w-0">
+                        <p class="text-[11px] text-slate-500">Tổng giá trị hàng (giá bán)</p>
+                        <h3 id="cr-goods-value" class="text-lg md:text-xl font-bold text-indigo-600 mt-0.5 truncate">0 ₫</h3>
+                        <p class="text-[10px] text-slate-400 mt-0.5">Trừ nhóm VẢI TỒN</p>
+                    </div>
                     <div id="cr-fab-card" class="col-span-2 lg:col-span-1 bg-white px-4 py-3 rounded-lg border border-slate-200 shadow-sm min-w-0">
                         <p class="text-[11px] text-slate-500">Tổng giá trị vải tồn kho (giá bán)</p>
                         <h3 id="cr-fab-value" class="text-lg md:text-xl font-bold text-teal-600 mt-0.5 truncate">0 ₫</h3>
                         <p id="cr-fab-note" class="text-[10px] text-slate-400 mt-0.5 truncate"></p>
                     </div>
                     <style>@media (min-width:1024px){
-div:has(>#cr-fab-card){grid-template-columns:repeat(7,minmax(0,1fr))!important;gap:.4rem!important}
+div:has(>#cr-fab-card){grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:.4rem!important}
 div:has(>#cr-fab-card)>div{grid-column:auto!important;padding:.5rem .55rem!important;min-width:0}
 div:has(>#cr-fab-card)>div>p{font-size:10px!important;line-height:1.3}
 div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;white-space:nowrap}
+}
+@media (min-width:1280px){
+div:has(>#cr-fab-card){grid-template-columns:repeat(8,minmax(0,1fr))!important}
 }</style>
                     <div class="col-span-2 lg:col-span-1 bg-white px-4 py-3 rounded-lg border border-slate-200 shadow-sm min-w-0 cursor-pointer" onclick="switchTab('debt')" title="Mở Tiền Gối Đầu">
                         <p class="text-[11px] text-slate-500">Tổng tiền gối đầu</p>
@@ -8629,6 +8637,10 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
     migrateLegacyFabricTypes(); const list=(window.products||[]).filter(isFab).map(p=>({id:String(p.id),name:FABRIC_NAMES[fabricKind(p)],left:num(p.stock),kind:fabricKind(p)}));
     const fabs = (window.products || []).filter(isFab);
     const value = fabs.reduce((t, p) => t + num(p.stock) * num(p.sellPrice), 0);
+    const goodsValue = (window.products || []).reduce((total, product) => {
+      return isFab(product) ? total : total + num(product.stock) * num(product.sellPrice);
+    }, 0);
+    $('cr-goods-value').textContent = formatVND(goodsValue);
     if ($('cr-fab-value')) {
       $('cr-fab-value').textContent = formatVND(value);
       const noPrice = fabs.some(p => num(p.stock) > 0 && !num(p.sellPrice));
