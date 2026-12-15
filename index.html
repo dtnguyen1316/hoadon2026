@@ -784,7 +784,7 @@ html.dark .rf .rng input[type=date]{color-scheme:dark}
                                 <tr>
                                     <th class="px-4 py-3 w-40">Mã phiếu</th>
                                     <th class="px-4 py-3">Nhà cung cấp</th>
-                                    <th class="px-4 py-3">Hàng đã nhập</th>
+                                    <th class="px-4 py-3">Hàng đã nhập <span class="pd-more" id="import-qty-total" aria-live="polite" title="Tổng số sản phẩm theo bộ lọc trên tất cả các trang, không tính điều chỉnh tồn">0 sản phẩm</span></th>
                                     <th class="px-4 py-3 text-right">Tổng tiền</th>
                                     <th class="px-4 py-3 text-center">Thao tác</th>
                                 </tr>
@@ -3276,19 +3276,60 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
             return run;
         };
 
-        /* Kiểm tra tồn kho THẬT trên server trước khi thanh toán (offline thì bỏ qua, transaction vẫn bảo vệ khi lưu) */
-        window.verifyStockOnServer = async function(items) {
-            try {
-                const snap = await Promise.race([get(ref(database, 'kho_hang/products')), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))]);
-                const arr = asArr(snap.val()), bad = [];
-                items.forEach(it => {
-                    const p = arr.find(x => String(x.id) === String(it.id)), need = Number(it.qty) || 0;
-                    if (!p) bad.push('"' + it.name + '" không còn trên hệ thống');
-                    else if (need > (Number(p.stock) || 0)) bad.push('"' + p.name + '": chỉ còn ' + (Number(p.stock) || 0) + ', đơn cần ' + need);
-                });
-                return { ok: bad.length === 0, msg: bad.join('; '), handler: handlers.products ? () => handlers.products(snap) : null };
-            } catch (e) { return { ok: true, offline: true }; }
+
+        // A sale must commit exactly once, including its stock and debt entries.
+        function applySale(root, draft, newCustomer) {
+            if (!root || !root.products) throw Error('Chưa tải được kho hàng.');
+            const history = asArr(root.history);
+            if (history.some(h => h.requestId === draft.requestId)) return root;
+            if (history.some(h => h.id === draft.id))
+                throw Error('Mã hóa đơn đã tồn tại. Kiểm tra lịch sử trước khi thanh toán lại.');
+            const products = asArr(root.products).map(p => ({ ...p }));
+            const byId = new Map(products.map(p => [String(p.id), p]));
+            const items = draft.items.map(line => {
+                const p = byId.get(String(line.id));
+                if (!p) throw Error('Sản phẩm không còn trong kho: ' + line.name);
+                const stock = Number(p.stock), qty = Number(line.qty);
+                if (!Number.isFinite(stock) || !Number.isFinite(qty) || qty <= 0 || stock < qty)
+                    throw Error('Không đủ tồn hoặc số lượng sai: ' + p.name);
+                p.stock = stock - qty;
+                return { ...line, cost: Number(p.importPrice) || 0 };
+            });
+            const customers = asArr(root.customers).map(c => ({ ...c }));
+            if (newCustomer) {
+                if (customers.some(c => c.id === newCustomer.id || c.name.trim().toLowerCase() === newCustomer.name.trim().toLowerCase()))
+                    throw Error('Khách hàng đã được tạo. Vui lòng chọn lại khách.');
+                customers.push({ ...newCustomer });
+            }
+            const customer = customers.find(c => String(c.id) === String(draft.customerId));
+            if (!customer) throw Error('Khách hàng không còn trong danh sách.');
+            const order = { ...draft, items };
+            window.debtOnSale(order, customer);
+            history.unshift(order);
+            return { ...root, products, customers, history,
+                qtyByCustomerDate: window.buildCustomerQtyIndex(history, customers) };
+        }
+
+        window.commitSale = function (draft, newCustomer) {
+            const target = ref(database, 'kho_hang');
+            const order = JSON.parse(JSON.stringify({ ...draft, requestId: push(ref(database, 'kho_hang/history')).key }));
+            const run = saveChain.then(async () => {
+                let stop, problem;
+                try {
+                    // Keep the complete parent in cache while the transaction is retried.
+                    await new Promise((resolve, reject) => { stop = onValue(target, resolve, reject); });
+                    const result = await runTransaction(target, root => {
+                        try { return applySale(root, order, newCustomer); }
+                        catch (err) { problem = err; return; }
+                    }, { applyLocally: false });
+                    if (!result.committed) throw problem || Error('Không thể lưu hóa đơn.');
+                    return asArr(result.snapshot.child('history').val()).find(h => h.requestId === order.requestId);
+                } finally { if (stop) stop(); }
+            });
+            saveChain = run.catch(() => {});
+            return run;
         };
+
         window.addWorkerWagePayment = async function(payload) {
             const workerId = String(payload && payload.workerId || ''), amount = Number(payload && payload.amount);
             const createdAt = Number(payload && payload.createdAt), categoryName = String(payload && payload.categoryName || '').trim();
@@ -4350,7 +4391,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
             return { profit, estimated };
         }
 
-        async function processExport() {
+        async function processExport(newCustomer) {
             if (cart.length === 0) { showToast('Giỏ hàng trống.', 'error'); return; }
 
             const problems = [];
@@ -4405,42 +4446,36 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
                 const p = window.products.find(prod => String(prod.id) === String(item.id));
                 const qty = Number(item.qty);
                 const price = Number(item.price) || 0;
-                p.stock = (Number(p.stock) || 0) - qty;
+                // Stock is deducted only in the Firebase transaction.
                 total += qty * price;
                 return { ...item, qty, price, cost: Number(p.importPrice) || 0 };
             });
 
             const taxInfo = cartTaxInfo(total);
-            currentInvoiceOrder = { 
+            const draftOrder = { 
                 id: generateTransactionId('HD'), 
                 timestamp: orderTs,
                 date: orderD.toLocaleString('vi-VN'), 
                 dateKey: dateKey,
                 totalQty: lines.reduce((sq, l) => sq + (Number(l.qty) || 0), 0),
                 type: 'EXPORT', 
-                partner: getSelectedCustomerName(), ...(getSelectedCustomerId() ? { customerId: getSelectedCustomerId() } : {}), 
+                partner: newCustomer?.name || getSelectedCustomerName(), customerId: newCustomer?.id || getSelectedCustomerId(), 
                 items: lines,
                 total: taxInfo.grand,
                 ...(shippingFee > 0 ? { shippingFee } : {}),
                 ...(taxInfo.on && taxInfo.tax > 0 ? { subtotal: total, taxRate: taxInfo.rate, tax: taxInfo.tax } : {})
             };
 
-            window.historyData.unshift(currentInvoiceOrder);
-            try { if (window.debtOnSale) window.debtOnSale(currentInvoiceOrder); } catch (e) { console.error(e); }
-            const saved = await Promise.resolve(saveData());
-            if (window.cloudConnected && saved === false) {
-                const failedOrder = currentInvoiceOrder;
-                if (failedOrder && window.historyData.some(h => String(h.id) === String(failedOrder.id))) {
-                    window.historyData = window.historyData.filter(h => String(h.id) !== String(failedOrder.id));
-                    for (const line of failedOrder.items || []) { const product=window.products.find(p=>String(p.id)===String(line.id)); if(product) product.stock=(Number(product.stock)||0)+(Number(line.qty)||0); }
-                    const customer=failedOrder.customerId&&(window.customers||[]).find(c=>String(c.id)===String(failedOrder.customerId));
-                    if(customer&&Array.isArray(customer.debtLog)){const saleRows=customer.debtLog.filter(x=>x&&['sale','ship'].includes(x.type)&&String(x.note)===String(failedOrder.id));customer.debt=Number(customer.debt||0)-saleRows.reduce((n,x)=>n+(Number(x.amt)||0),0);customer.debtLog=customer.debtLog.filter(x=>!saleRows.includes(x));}
-                    window.saveData();
-                }
-                window.renderProducts&&window.renderProducts();
-                showToast('Đơn chưa được xác nhận đồng bộ. Giữ giỏ hàng để kiểm tra lại trước khi thanh toán tiếp.', 'error');
+            const panel = document.getElementById('tab-export');
+            if (panel) panel.inert = true;
+            try {
+                currentInvoiceOrder = await window.commitSale(draftOrder, newCustomer);
+                if (!currentInvoiceOrder) throw Error('Chưa xác nhận được hóa đơn. Hãy kiểm tra lịch sử.');
+            } catch (err) {
+                console.error(err);
+                showToast(err.message || 'Không lưu được đơn. Hãy kiểm tra lịch sử.', 'error');
                 return;
-            }
+            } finally { if (panel) panel.inert = false; }
             clearCart();
             if (typeof renderPosProducts === 'function') renderPosProducts();
 
@@ -4466,7 +4501,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
             renderInvoiceItems();
 
             document.getElementById('invoice-modal').classList.remove('hidden');
-            showToast(window.cloudConnected ? 'Thanh toán và đồng bộ thành công.' : 'Đã ghi đơn trên thiết bị; đang chờ kết nối để đồng bộ.');
+            showToast('Thanh toán và đồng bộ thành công.');
             return currentInvoiceOrder;
         }
 
@@ -5567,8 +5602,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
   const byName = (a, b) => a.name.localeCompare(b.name, 'vi');
 
   // Gắn đơn hàng với khách: ưu tiên customerId, sau đó khớp theo tên
-  function customerKeyOf(o) {
-    const cs = list();
+  function customerKeyOf(o, cs = list()) {
     if (o.customerId) { const c = cs.find(x => x.id === o.customerId); if (c) return { key: c.id, name: c.name, saved: true }; }
     const nm = String(o.partner || '').trim();
     const c = cs.find(x => x.name.trim().toLowerCase() === nm.toLowerCase());
@@ -5662,20 +5696,16 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
         }
         created = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), code: nextCode(), name: pend, phone: '', address: '', note: '', group: (window.__newCustGroup && window.__newCustGroup.group) || '', createdAt: Date.now() };
         window.__newCustGroup = null;
-        list().push(created); updateCustomerSelect(); selEl.value = created.id;
+        // The transaction creates this customer only if the sale succeeds.
       }
     }
-    const completedOrder = await _processExport.apply(this, arguments);
+    const completedOrder = await _processExport.call(this, created);
     if (completedOrder) {
       if (selEl) selEl.value = '';
       if (window.setPendingCustomerName) setPendingCustomerName('');
       if (window.syncCustomerPicker) syncCustomerPicker();
       if (window.resetOrderDate) resetOrderDate();
       if (created) { refreshCustomerViews(); showToast('Đã tự thêm khách hàng mới: ' + created.name + (currentInvoiceOrder && currentInvoiceOrder.debtAdded ? ' · Tiền gối đầu: ' + formatVND(created.debt) : '')); }
-    } else if (created) { // thanh toán thất bại: hoàn tác việc thêm khách
-      window.customers = list().filter(c => c.id !== created.id);
-      updateCustomerSelect(); if (selEl) selEl.value = '';
-      if (window.syncCustomerPicker) syncCustomerPicker();
     }
     return completedOrder;
   };
@@ -5813,13 +5843,13 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
   const isQtyAdj = o => String(o.id || '').startsWith('ADJQ-');
 
   // Chỉ mục: khách hàng → ngày (YYYY-MM-DD) → tổng số lượng, lưu lên Firebase ở kho_hang/qtyByCustomerDate
-  window.buildCustomerQtyIndex = function () {
+  window.buildCustomerQtyIndex = function (history = window.historyData, customers = list()) {
     const safe = t => String(t || '').replace(/[.$#\[\]\/]/g, '_').slice(0, 120) || '_';
     const out = {};
-    exportsOf().forEach(o => {
+    history.filter(o => o.type === 'EXPORT').forEach(o => {
       const q = orderQty(o); if (!q) return;
       const d = orderDate(o); if (isNaN(d)) return;
-      const k = customerKeyOf(o), key = safe(k.key);
+      const k = customerKeyOf(o, customers), key = safe(k.key);
       const day = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
       const e = out[key] || (out[key] = { name: k.name, total: 0, days: {} });
       e.days[day] = (e.days[day] || 0) + q; e.total += q;
@@ -7401,9 +7431,10 @@ html.dark .up-head{color:#94a3b8}
     if (num(h.timestamp)) { const d = new Date(num(h.timestamp)); return p2(d.getHours()) + ':' + p2(d.getMinutes()); }
     const m = String(h.date || '').match(/(\d{1,2}):(\d{2})/); return m ? p2(m[1]) + ':' + m[2] : '';
   };
+  const receiptQty = h => items(h).reduce((s, i) => s + num(i.qty), 0);
   const sumCell = h => {
     const its = items(h); if (!its.length) return '<span class="text-slate-300">—</span>';
-    const q = its.reduce((s, i) => s + num(i.qty), 0), f = its[0], more = its.length - 1;
+    const q = receiptQty(h), f = its[0], more = its.length - 1;
     const full = its.map(i => h.type === 'ADJUST' ? `${i.name}: ${num(i.oldStock)} → ${num(i.newStock)}` : `${i.name} ×${num(i.qty)}`).join(', ');
     const head = h.type === 'ADJUST' ? `${E(f.name)} <span class="pd-qty">${num(f.oldStock)} → ${num(f.newStock)}</span>` : `${E(f.name)} <span class="pd-qty">×${num(f.qty)}</span>`;
     return `<div class="pd-sum" title="${E(full)}"><span class="pd-name">${head}</span>${more ? ` <span class="pd-more">+${more} mặt hàng</span>` : ''}</div><div class="pd-code">${h.type === 'ADJUST' ? (more ? its.length + ' mặt hàng' : 'Điều chỉnh') : (more ? its.length + ' mặt hàng · ' : '') + q.toLocaleString('vi-VN') + ' sản phẩm'}</div>`;
@@ -7494,7 +7525,7 @@ html.dark .up-head{color:#94a3b8}
       : grouped(rows, h => {
         const a = `data-id="${E(h.id)}" data-ts="${num(h.timestamp)}"`, adj = h.type === 'ADJUST';
         return `
-          <tr ${a} class="${adj ? 'hover:bg-amber-50/50' : 'hover:bg-slate-50'} cursor-pointer">
+          <tr ${a} data-import-qty="${h.type === 'IMPORT' ? receiptQty(h) : 0}" class="${adj ? 'hover:bg-amber-50/50' : 'hover:bg-slate-50'} cursor-pointer">
             <td class="px-4 py-2">${idCell(h)}</td>
             <td class="px-4 py-2">${adj ? `<span class="pd-tag">Điều chỉnh tồn</span> <span class="text-xs text-slate-500">${E(h.partner)}</span>` : `<span class="import-partner-name">${E(h.partner) || '—'}</span>`}</td>
             <td class="px-4 py-2">${sumCell(h)}</td>
@@ -8354,8 +8385,7 @@ html.dark .app-segmented>button:not(.on),html.dark .app-segmented>.app-segment-i
     log.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), t: Date.now(), type, amt: delta, bal: c.debt, ...(note ? { note } : {}), ...(extra || {}) });
     c.debtLog = log.slice(0, 120);
   }
-  window.debtOnSale = function (o) {
-    const c = o && o.customerId ? custOf(o.customerId) : null;
+  window.debtOnSale = function (o, c = o?.customerId ? custOf(o.customerId) : null) {
     if (!c) return;
     if (num(o.total)) post(c, 'sale', num(o.total), o.id);
     if (num(o.shippingFee) > 0) post(c, 'ship', -num(o.shippingFee), o.id);
@@ -8992,6 +9022,10 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
     const items = Array.from(el.children);
     const data = items.filter(x => !isHead(x));
     const elig = data.filter(x => x.style.display !== 'none');
+    if (t.id === 'import-history-table-body') {
+      const qty = elig.reduce((sum, row) => sum + (Number(row.dataset.importQty) || 0), 0);
+      document.getElementById('import-qty-total').textContent = qty.toLocaleString('vi-VN') + ' sản phẩm';
+    }
     const total = elig.length, pages = Math.max(1, Math.ceil(total / PER));
     const b = bar(t, t.sel ? host : el);
     items.forEach(x => x.classList.remove('pg-hide'));
@@ -9036,18 +9070,24 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
 })();
 </script>
 <script>
-/* Chặn thanh toán khi tồn kho thật trên server không đủ (sửa lỗi bán âm kho khi nhiều máy cùng bán) */
+/* Keep the checkout locked until the complete sale has been acknowledged. */
 (function () {
-  const _pe = processExport; let gating = false, verified = false;
-  processExport = function () {
-    if (gating) { showToast('Đang kiểm tra tồn kho trên máy chủ. Vui lòng chờ.', 'error'); return; }
-    if (verified || typeof cart === 'undefined' || cart.length === 0 || !window.verifyStockOnServer) return _pe.apply(this, arguments);
-    gating = true; const self = this, args = arguments;
-    window.verifyStockOnServer(cart).then(r => {
-      gating = false;
-      if (!r.ok) { if (r.handler) r.handler(); showToast('Không thể thanh toán - ' + r.msg, 'error'); return; }
-      verified = true; Promise.resolve(_pe.apply(self, args)).catch(err=>{console.error(err);showToast('Không hoàn tất được thanh toán. Vui lòng kiểm tra lại.', 'error');}).finally(()=>{verified=false;});
-    }).catch(() => { gating = false; _pe.apply(self, args); });
+  const checkout = processExport;
+  let busy = false;
+  processExport = async function () {
+    if (busy) return;
+    if (!window.cloudConnected || !window.commitSale) {
+      showToast('Chưa kết nối kho. Giỏ hàng được giữ lại, vui lòng thử lại khi có mạng.', 'error');
+      return;
+    }
+    busy = true;
+    const button = document.getElementById('checkout-btn');
+    if (button) button.disabled = true;
+    try { return await checkout.apply(this, arguments); }
+    finally {
+      busy = false;
+      if (button) button.disabled = false;
+    }
   };
 })();
 </script>
@@ -10004,23 +10044,4 @@ html.dark .pos-line-total strong{color:#6ee7b7}
   const ids=['cr-total-buyers','cr-total-revenue','cr-net-revenue','cr-total-qty','cr-stock-value','cr-fab-value','cr-all-stock-value','cr-debt-total','cr-hoadon-stock-value','cr-hoadon-fabric-value','cr-hoadon-diff-value'];
   const values=ids.map(id=>document.getElementById(id)).filter(Boolean);let queued=false;
   function fit(){queued=false;for(const el of values){if(!el.isConnected||!el.getClientRects().length)continue;const isCard=el.tagName==='H3';let size=isCard?(window.innerWidth>=1024?Math.max(11,Math.min(17,window.innerWidth*.0105)):20):15;el.style.setProperty('font-size',size+'px','important');el.style.setProperty('white-space','nowrap','important');
-      if(!isCard){const card=el.parentElement;if(!card?.clientWidth)continue;card.classList.remove('cr-value-stacked');let available=Math.max(0,card.clientWidth-90);while(el.scrollWidth>available&&size>10){size=Math.max(10,size-.5);el.style.setProperty('font-size',size+'px','important');}if(el.scrollWidth>available){card.classList.add('cr-value-stacked');available=Math.max(0,card.clientWidth-20);size=15;el.style.setProperty('font-size',size+'px','important');while(el.scrollWidth>available&&size>7){size=Math.max(7,size-.5);el.style.setProperty('font-size',size+'px','important');}}el.title=el.textContent.trim();continue;}
-      while(el.clientWidth>0&&el.scrollWidth>el.clientWidth+1&&size>10){size=Math.max(10,size-.5);el.style.setProperty('font-size',size+'px','important');}
-      if(el.clientWidth>0&&el.scrollWidth>el.clientWidth+1)el.style.setProperty('white-space','normal','important');el.title=el.textContent.trim();}}
-  function schedule(){if(queued)return;queued=true;requestAnimationFrame(fit);}
-  if(window.ResizeObserver){const observer=new ResizeObserver(schedule);values.forEach(el=>{if(el.parentElement)observer.observe(el.parentElement);});}
-  const observer=new MutationObserver(schedule);values.forEach(el=>observer.observe(el,{childList:true,characterData:true,subtree:true}));const tab=document.getElementById('tab-customer-revenue');if(tab)observer.observe(tab,{attributes:true,attributeFilter:['class']});
-  window.addEventListener('resize',schedule);document.fonts?.ready.then(schedule);document.addEventListener('app:data-changed',schedule);schedule();
-})();
-</script>
-</body>
-</html>
-
-
-
-
-
-
-
-
-
+      if(!isCard){const card=el.parentElement;if(!card?.clientWidth)continue;card.classList.remove('cr-value-stacked');let available=Math.max(0,card.clientWidth-90);while(el.scrollWidth>available&&size>10){size=Math.max(10,size-.5);el.style.setProperty('font-size',size+'px','important');}if(el.scrollWidth>available){card.classList.add('cr-value-stacked');available=Math.max(0,card.clientWidth-20);size=15;el.style.setProperty('font-size',size+'px','important');while(el.scrollWidt
