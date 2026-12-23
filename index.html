@@ -3310,7 +3310,35 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
                 qtyByCustomerDate: window.buildCustomerQtyIndex(history, customers) };
         }
 
-        window.commitSale = function (draft, newCustomer) {
+        function applyReceipt(root, draft) {
+            if (!root?.products) throw Error('Chưa tải được kho.');
+            const history = asArr(root.history);
+            if (history.some(h => h.requestId === draft.requestId)) return root;
+            if (history.some(h => h.id === draft.id)) throw Error('Trùng mã phiếu. Kiểm tra lịch sử nhập kho.');
+            const products = asArr(root.products).map(p => ({...p}));
+            const find = id => products.find(p => String(p.id) === String(id));
+            const receipt = {...draft};
+            if (draft.fabric) {
+                const p = find(draft.fabric.id), qty = draft.fabric.qty;
+                if (!p || !Number.isFinite(qty) || qty <= 0 || !(Number(p.stock) >= qty))
+                    throw Error('Tồn vải không đủ hoặc loại vải không còn trong kho.');
+                const oldStock = Number(p.stock);
+                p.stock = Math.round((oldStock - qty) * 100) / 100;
+                receipt.fabric = {...draft.fabric, oldStock, newStock:p.stock};
+            }
+            receipt.items = draft.items.map(i => {
+                const p = find(i.id);
+                if (!p) throw Error('Không còn sản phẩm ' + i.name);
+                const prevImportPrice = Number(p.importPrice) || 0;
+                p.stock = (Number(p.stock) || 0) + i.qty;
+                p.importPrice = i.importPrice;
+                return {...i, prevImportPrice};
+            });
+            return {...root, products, history:[receipt, ...history]};
+        }
+        window.commitSale = (draft, customer) => commitDocument(draft, (root, order) => applySale(root, order, customer));
+        window.commitReceipt = draft => commitDocument(draft, applyReceipt);
+        function commitDocument(draft, apply) {
             const target = ref(database, 'kho_hang');
             const order = JSON.parse(JSON.stringify({ ...draft, requestId: push(ref(database, 'kho_hang/history')).key }));
             const run = saveChain.then(async () => {
@@ -3319,7 +3347,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
                     // Keep the complete parent in cache while the transaction is retried.
                     await new Promise((resolve, reject) => { stop = onValue(target, resolve, reject); });
                     const result = await runTransaction(target, root => {
-                        try { return applySale(root, order, newCustomer); }
+                        try { return apply(root, order); }
                         catch (err) { problem = err; return; }
                     }, { applyLocally: false });
                     if (!result.committed) throw problem || Error('Không thể lưu hóa đơn.');
@@ -5312,7 +5340,7 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
 
         function clearImportList() { importCart = []; renderImportItems(); }
 
-        function processImport() {
+        async function processImport(fabric) {
             const tailorId = document.getElementById('import-supplier').value;
             const tailor = window.payData?.workers?.[tailorId];
             if (!tailor || tailor.group !== 'may' || !tailor.name) { showToast('Vui lòng chọn thợ may trong danh sách.', 'error'); document.getElementById('import-tailor-search').focus(); return; }
@@ -5321,18 +5349,10 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
             const missing = importCart.filter(i => !window.products.find(prod => String(prod.id) === String(i.id)));
             if (missing.length > 0) { showToast('Sản phẩm không còn trong hệ thống: ' + missing.map(m => m.name).join(', '), 'error'); return; }
 
-            let total = 0;
-            const lines = importCart.map(i => {
-                const p = window.products.find(prod => String(prod.id) === String(i.id));
-                const qty = Number(i.qty) || 0;
-                const price = Number(i.importPrice) || 0;
-                const prevImportPrice = Number(p.importPrice) || 0;
-                p.stock = (Number(p.stock) || 0) + qty;
-                p.importPrice = price;
-                total += qty * price;
-                return { ...i, qty, importPrice: price, prevImportPrice };
-            });
-            window.historyData.unshift({
+            const lines = importCart.map(i => ({...i, qty:Number(i.qty), importPrice:Number(i.importPrice)}));
+            const total = lines.reduce((sum,i) => sum + i.qty * i.importPrice, 0);
+            const receipt = {
+                ...(fabric ? {fabric} : {}),
                 id: generateTransactionId('NK'),
                 timestamp: Date.now(),
                 date: new Date().toLocaleString('vi-VN'),
@@ -5341,8 +5361,10 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
                 workerId: tailorId,
                 items: lines,
                 total: total
-            });
-            saveData(); showToast('Nhập kho thành công.');
+            };
+            if (!await window.commitReceipt(receipt)) throw Error('Chưa xác nhận được phiếu. Kiểm tra lịch sử nhập kho.');
+            if (fabric) document.getElementById('vt-use').value = '';
+            showToast('Nhập kho thành công.');
             importCart = []; renderImportItems();
         }
     </script>
@@ -9182,6 +9204,10 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
       const q = num($('ie-fab').value), left = window.fabricLeft(h.fabric.id);
       if (q <= 0 || (left !== null && q - num(h.fabric.qty) > left)) { showToast('Số lượng vải không hợp lệ hoặc vượt vải tồn.', 'error'); return; }
       window.fabricAdd(h.fabric.id, num(h.fabric.qty) - q);
+      if (q !== num(h.fabric.qty)) {
+        delete h.fabric.oldStock;
+        delete h.fabric.newStock;
+      }
       h.fabric = { ...h.fabric, qty: q };
     }
     ids.forEach(id => {
@@ -9276,9 +9302,34 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
     main.classList.toggle('hidden', i === 1); $('vt-panel').classList.toggle('hidden', i !== 1);
     [0, 1].forEach(k => { $('vt-t' + k).className = 'app-segment-item' + (k === i ? ' on' : ''); });
   }
+  // Walk backwards from current balances, without writing synthetic adjustments.
+  function fabricLogs(history) {
+    const left = new Map(TYPES.map(t => [t.id, num(typeProd(t)?.stock)]));
+    const logs = [];
+    for (const h of history.filter(Boolean).sort((a,b) => num(b.timestamp)-num(a.timestamp))) {
+      const items = [];
+      function add(i, delta, recorded) {
+        const p = prod(i.id);
+        if (!p || !left.has(p.id) || !delta) return;
+        const newStock = left.get(p.id), oldStock = r2(newStock - delta);
+        left.set(p.id, oldStock);
+        const exact = recorded && i.oldStock != null && i.newStock != null;
+        const mismatch = exact && (num(i.newStock)!==newStock || num(i.oldStock)!==oldStock);
+        const note = mismatch ? ' · lúc ghi ' + i.oldStock + ' → ' + i.newStock : exact ? '' : ' · tính ngược';
+        items.push({name:p.name + note, oldStock, newStock});
+      }
+      for (const i of h.items || []) {
+        if (h.type==='ADJUST') add(i,r2(num(i.newStock)-num(i.oldStock)),true);
+        if (h.type==='IMPORT' || h.type==='EXPORT') add(i,(h.type==='IMPORT'?1:-1)*num(i.qty),false);
+      }
+      if (h.type==='IMPORT' && h.fabric) add(h.fabric,-num(h.fabric.qty),true);
+      if (items.length) logs.push({...h,items,partner:[h.id,h.partner].filter(Boolean).join(' · ')});
+    }
+    return logs;
+  }
   function renderFabricHistory(){
     const panel=$('vt-history-list');if(!panel)return;
-    const logs=(window.historyData||[]).filter(h=>h&&h.type==='ADJUST'&&(h.source==='fabric-stock'||(h.items||[]).some(i=>isFab({name:i.name})||isFab(prod(i.id))))).sort((a,b)=>(Number(b.timestamp)||0)-(Number(a.timestamp)||0)).slice(0,100);
+    const logs = fabricLogs(window.historyData || []);
     panel.innerHTML=logs.length?logs.map(h=>`<article class="vt-history-card"><div class="flex flex-wrap items-center justify-between gap-2"><div><b class="text-sm text-slate-800">${E(h.partner||'Điều chỉnh vải tồn')}</b><small class="block text-xs text-slate-500 mt-1">${E(h.date||new Date(Number(h.timestamp)||Date.now()).toLocaleString('vi-VN'))}</small></div><span class="text-xs font-semibold text-slate-500">${(h.items||[]).length} mục</span></div><div class="mt-2 grid gap-1">${(h.items||[]).map(i=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-1.5 text-xs"><span class="text-slate-700">${E(i.name||'VẢI TỒN')} · ${num(i.oldStock)} → ${num(i.newStock)}</span><b class="${num(i.newStock)-num(i.oldStock)>=0?'text-emerald-700':'text-rose-700'}">${num(i.newStock)-num(i.oldStock)>0?'+':''}${r2(num(i.newStock)-num(i.oldStock))}</b></div>`).join('')}</div></article>`).join(''):'<p class="py-4 text-center text-sm text-slate-500">Chưa có lịch sử vải tồn.</p>';
   }
   const rows = () => [...$('vt-panel').querySelectorAll('[data-id]')];
@@ -9298,11 +9349,11 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
     const pick = $('vt-pick').value;
     $('vt-pick').innerHTML = TYPES.map(t => { const p = typeProd(t); return `<option value="${t.id}"${p ? '' : ' disabled'}>${t.name} (${p ? 'còn ' + num(p.stock) : 'đang tải'})</option>`; }).join('');
     if (pick) $('vt-pick').value = pick;
-    renderFabricHistory();
+    if (!$("vt-history").classList.contains("hidden")) renderFabricHistory();
   };
   $('vt-t0').onclick = () => tab(0); $('vt-t1').onclick = () => tab(1);
   $('vt-panel').addEventListener('input', e => { const row = e.target.closest('[data-id]'); if (row) preview(row); });
-  $('vt-history-toggle').onclick = () => { const open = !$('vt-history').classList.toggle('hidden'); $('vt-history-toggle').textContent = open ? 'Ẩn lịch sử' : 'Xem lịch sử'; };
+  $('vt-history-toggle').onclick = () => { const open = !$('vt-history').classList.toggle('hidden'); if(open) renderFabricHistory(); $('vt-history-toggle').textContent = open ? 'Ẩn lịch sử' : 'Xem lịch sử'; };
   $('vt-save').onclick = () => {
     const changes = [];
     for (const row of rows()) {
@@ -9326,19 +9377,21 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
   const originalDelete = window.deleteProduct;
   if (originalDelete) window.deleteProduct = id => TYPES.some(t => t.id === String(id)) ? showToast('Đây là loại vải cố định, không xóa được.', 'error') : originalDelete(id);
   const original = window.processImport;
-  window.processImport = function () {
-    /* phiếu chỉ nhập chính vải thì không bắt trừ vải */
-    if (!importCart.length || importCart.every(i => isFab(prod(i.id)))) return original();
-    const id = $('vt-pick').value, f = prod(id), qty = Number($('vt-use').value);
-    if (!f || !(qty > 0)) { showToast('Bắt buộc nhập số lượng vải.', 'error'); return; }
-    if (qty > num(f.stock)) { showToast('Vải tồn không đủ, còn ' + num(f.stock), 'error'); return; }
-    const before = window.historyData[0];
-    original();
-    const h = window.historyData[0];
-    if (h && h !== before && h.type === 'IMPORT') {
-      h.fabric = { id, name: f.name, unit: '', qty }; window.fabricAdd(id, -qty);
-      saveData(); renderProducts(); $('vt-use').value = ''; window.renderFabrics();
+  let savingReceipt = false;
+  window.processImport = async function () {
+    if (savingReceipt) return;
+    if (!window.cloudConnected) return showToast('Chờ kết nối kho rồi xác nhận lại.', 'error');
+    let fabric;
+    if (importCart.some(i => !isFab(prod(i.id)))) {
+      const f = prod($('vt-pick').value), qty = r2(Number($('vt-use').value));
+      if (!f || !(qty > 0)) return showToast('Bắt buộc nhập số lượng vải.', 'error');
+      fabric = {id:f.id, name:f.name, unit:'', qty};
     }
+    savingReceipt = true;
+    sec.inert = true;
+    try { await original(fabric); }
+    catch (err) { showToast(err.message, 'error'); }
+    finally { savingReceipt = false; sec.inert = false; }
   };
   tab(0); window.renderFabrics(); document.addEventListener('app:data-changed', window.renderFabrics);
 })();
