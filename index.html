@@ -4112,8 +4112,8 @@ div:has(>#cr-fab-card)>div>h3{font-size:clamp(11px,1.05vw,17px)!important;line-h
                 modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close-stock-history]')) modal.remove(); });
                 document.body.appendChild(modal);
             }
-            const entries = (window.historyData || []).filter(h => h && ['IMPORT','EXPORT','ADJUST'].includes(h.type) && !h.imported && !h.adjust && Array.isArray(h.items)).flatMap(h => h.items.filter(i => i && String(i.id) === String(id)).map(i => ({h,i}))).sort((a,b) => (Number(b.h.timestamp)||0)-(Number(a.h.timestamp)||0));
-            modal.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Lịch sử tồn kho" class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-4"><div class="flex justify-between items-center gap-3"><h2 class="font-bold text-lg">Lịch sử tồn kho · ${esc(p.name)}</h2><button type="button" data-close-stock-history aria-label="Đóng" class="text-xl px-2">×</button></div><p class="text-sm text-slate-600 mt-2">Tồn hiện tại: <b>${Number(p.stock)||0}</b> · Lịch sử dựa trên các phiếu còn lưu; phiếu đã sửa hoặc xóa có thể không còn chi tiết cũ.</p><div class="mt-3 divide-y divide-slate-200">${entries.length ? entries.map(({h,i}) => { const label = h.type === 'IMPORT' ? 'Nhập kho' : h.type === 'EXPORT' ? 'Bán hàng' : 'Điều chỉnh'; const qty = h.type === 'ADJUST' ? `${Number(i.oldStock)||0} → ${Number(i.newStock)||0}` : `${h.type === 'IMPORT' ? '+' : '−'}${Number(i.qty)||0}`; const date = h.timestamp ? new Date(Number(h.timestamp)).toLocaleString('vi-VN') : (h.date || 'Không rõ ngày'); return `<div class="py-3 flex justify-between gap-3 text-sm"><div><b>${label}</b> · ${esc(String(h.id||''))}<div class="text-slate-500">${esc(date)}${h.partner ? ' · '+esc(h.partner) : ''}${h.reason ? ' · '+esc(h.reason) : ''}</div></div><b class="whitespace-nowrap">${qty}</b></div>`; }).join('') : '<p class="py-5 text-slate-500">Chưa có phiếu liên quan được lưu.</p>'}</div></div>`;
+            const entries = window.fabricStockEntries?.(id) ?? (window.historyData || []).filter(h => h && ['IMPORT','EXPORT','ADJUST'].includes(h.type) && !h.imported && !h.adjust && Array.isArray(h.items)).flatMap(h => h.items.filter(i => i && String(i.id) === String(id)).map(i => ({h,i}))).sort((a,b) => (Number(b.h.timestamp)||0)-(Number(a.h.timestamp)||0));
+            modal.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Lịch sử tồn kho" class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-4"><div class="flex justify-between items-center gap-3"><h2 class="font-bold text-lg">Lịch sử tồn kho · ${esc(p.name)}</h2><button type="button" data-close-stock-history aria-label="Đóng" class="text-xl px-2">×</button></div><p class="text-sm text-slate-600 mt-2">Tồn hiện tại: <b>${Number(p.stock)||0}</b> · Lịch sử dựa trên các phiếu còn lưu; phiếu đã sửa hoặc xóa có thể không còn chi tiết cũ.</p><div class="mt-3 divide-y divide-slate-200">${entries.length ? entries.map(({h,i}) => { const label = i.used ? 'Dùng vải nhập kho' : h.type === 'IMPORT' ? 'Nhập kho' : h.type === 'EXPORT' ? 'Bán hàng' : 'Điều chỉnh'; const qty = i.note !== undefined && Number.isFinite(i.delta) ? `<span class="block text-right ${i.delta<0?'text-rose-700':'text-emerald-700'}">${i.delta>0?'+':''}${i.delta.toLocaleString('vi-VN')}</span><small>${Number(i.oldStock).toLocaleString('vi-VN')} → ${Number(i.newStock).toLocaleString('vi-VN')}</small>` : h.type === 'ADJUST' ? `${Number(i.oldStock)||0} → ${Number(i.newStock)||0}` : `${h.type === 'IMPORT' ? '+' : '−'}${Number(i.qty)||0}`; const date = h.timestamp ? new Date(Number(h.timestamp)).toLocaleString('vi-VN') : (h.date || 'Không rõ ngày'); return `<div class="py-3 flex justify-between gap-3 text-sm"><div><b>${label}</b> · ${esc(String(h.id||''))}<div class="text-slate-500">${esc(date)}${h.partner ? ' · '+esc(h.partner) : ''}${h.reason ? ' · '+esc(h.reason) : ''}${esc(i.note||'')}</div></div><b class="whitespace-nowrap">${qty}</b></div>`; }).join('') : '<p class="py-5 text-slate-500">Chưa có phiếu liên quan được lưu.</p>'}</div></div>`;
             modal.querySelector('[data-close-stock-history]').focus();
         };
         document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('product-stock-history')?.remove(); });
@@ -9308,7 +9308,7 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
     const logs = [];
     for (const h of history.filter(Boolean).sort((a,b) => num(b.timestamp)-num(a.timestamp))) {
       const items = [];
-      function add(i, delta, recorded) {
+      function add(i, delta, recorded, used = false) {
         const p = prod(i.id);
         if (!p || !left.has(p.id) || !delta) return;
         const newStock = left.get(p.id), oldStock = r2(newStock - delta);
@@ -9316,17 +9316,25 @@ input,textarea,[contenteditable]{-webkit-touch-callout:default;-webkit-user-sele
         const exact = recorded && i.oldStock != null && i.newStock != null;
         const mismatch = exact && (num(i.newStock)!==newStock || num(i.oldStock)!==oldStock);
         const note = mismatch ? ' · lúc ghi ' + i.oldStock + ' → ' + i.newStock : exact ? '' : ' · tính ngược';
-        items.push({name:p.name + note, oldStock, newStock});
+        items.push({id:p.id, name:p.name + note, oldStock, newStock, delta, used, note});
       }
       for (const i of h.items || []) {
         if (h.type==='ADJUST') add(i,r2(num(i.newStock)-num(i.oldStock)),true);
         if (h.type==='IMPORT' || h.type==='EXPORT') add(i,(h.type==='IMPORT'?1:-1)*num(i.qty),false);
       }
-      if (h.type==='IMPORT' && h.fabric) add(h.fabric,-num(h.fabric.qty),true);
-      if (items.length) logs.push({...h,items,partner:[h.id,h.partner].filter(Boolean).join(' · ')});
+      if (h.type==='IMPORT' && h.fabric) add(h.fabric,-num(h.fabric.qty),true,true);
+      if (items.length) logs.push({...h,items,originalPartner:h.partner,partner:[h.id,h.partner].filter(Boolean).join(' · ')});
     }
     return logs;
   }
+  window.fabricStockEntries = id => {
+    if (!TYPES.some(t => t.id === String(id))) return null;
+    return fabricLogs(window.historyData || []).flatMap(h =>
+      h.items.filter(i => i.id === String(id)).map(i => ({
+        h: {...h, partner:h.originalPartner}, i
+      }))
+    );
+  };
   function renderFabricHistory(){
     const panel=$('vt-history-list');if(!panel)return;
     const logs = fabricLogs(window.historyData || []);
